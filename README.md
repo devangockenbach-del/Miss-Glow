@@ -4,11 +4,32 @@ The Skinfluence Discord bot. Runs on Railway (project `mrs-glow`), stores data i
 
 ## Deploying
 
-Push to `main`. Railway builds it (`bun install`, then `bun run check`, which fails the deploy if the code doesn't build) and restarts the bot. The GitHub `check` workflow runs the same build on every push and pull request.
+Push to `main`. Railway builds it (`bun install`, then `bun run check`, which fails the deploy if the code doesn't build) and restarts the bot. The GitHub `check` workflow runs the build and `bun test` on every push and pull request. Make changes on a branch and merge through a pull request so the check runs first.
 
 To undo a bad deploy: Railway > mrs-glow > Deployments > pick the last good one > Redeploy. Or revert the commit on GitHub.
 
 Package versions are pinned in `package.json` and `bun.lock`, so every deploy installs the same code.
+
+## Where things live
+
+| File | What it does |
+| --- | --- |
+| `src/index.js` | Startup: registers commands, schedules jobs, wires Discord events |
+| `src/router.js` | Maps every slash command, button, form and autocomplete to its handler |
+| `src/commands.js` | Slash command definitions |
+| `src/core/` | Config, Supabase client, Discord client + logging, formatting helpers |
+| `src/verify.js` | Verification pop-up form, #start-here panel, /unverified, old-channel cleanup |
+| `src/creators/` | TikTok accounts (/accounts), validation, creator card and /export |
+| `src/fastmoss/` | FastMoss client, GMV lookups and recheck, /gmv-stats /topvideos /topbrands |
+| `src/deals.js` | Brand deals: post, apply, Approve / Floater / Pass, close |
+| `src/tickets.js` | Ticket panels and tickets |
+| `src/embeds.js` | /embed and /embed-edit |
+| `src/firstGlow.js` | The First Glow onboarding session |
+| `src/nudges.js`, `src/drops.js`, `src/virals.js`, `src/referrals.js`, `src/joins.js`, `src/purge.js` | One feature each |
+| `src/sync.js` | Discord member + Growi roster/campaign sync |
+| `src/campaignRoles.js` | /campaign role |
+
+Adding a command: define it in `src/commands.js`, write the handler in its feature file, add one line to the matching table in `src/router.js`, and add a case to `test/router.test.js`.
 
 ## Running locally
 
