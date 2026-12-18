@@ -6,6 +6,8 @@ The Skinfluence Discord bot. Runs on Railway (project `mrs-glow`), stores data i
 
 Push to `main`. Railway builds it (`bun install`, then `bun run check`, which fails the deploy if the code doesn't build) and restarts the bot. The GitHub `check` workflow runs the build and `bun test` on every push and pull request. Make changes on a branch and merge through a pull request so the check runs first.
 
+Railway hears about pushes through its GitHub app (github.com/apps/railway-app), which must have access to this repo.
+
 To undo a bad deploy: Railway > mrs-glow > Deployments > pick the last good one > Redeploy. Or revert the commit on GitHub.
 
 Package versions are pinned in `package.json` and `bun.lock`, so every deploy installs the same code.
