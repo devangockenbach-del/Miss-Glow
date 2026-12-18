@@ -5,7 +5,8 @@
   "description": "Miss Glow, the Skinfluence Discord bot",
   "scripts": {
     "start": "bun src/index.js",
-    "check": "bun build src/index.js --target=bun --outdir=.build-check && rm -rf .build-check"
+    "check": "bun build src/index.js --target=bun --outdir=.build-check && rm -rf .build-check",
+    "test": "bun test"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.1",

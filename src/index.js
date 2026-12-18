@@ -1,27 +1,20 @@
 // Miss Glow: Skinfluence Discord bot. Deployed by Railway from GitHub (devangockenbach-del/Miss-Glow).
 // Entry point: Discord event wiring and login. Features live in the files imported below.
-import { Events, PermissionFlagsBits as P, REST, Routes } from 'discord.js';
-import { campaignAutocomplete, cmdCampaign } from './campaignRoles.js';
+import { Events, REST, Routes } from 'discord.js';
 import { commands } from './commands.js';
-import { EPHEMERAL, OOPS, config, env } from './core/config.js';
+import { config, env } from './core/config.js';
 import { client, logError } from './core/discord.js';
 import { HOUR } from './core/format.js';
-import { cmdAccounts, handleAutocomplete } from './creators/accounts.js';
-import { cmdCreator, cmdExport, refreshCreatorCard } from './creators/card.js';
-import { cmdBrandDeal, cmdCloseDeal, dealApplyButton, dealAutocomplete, handleDecision, submitBrandDeal } from './deals.js';
-import { cmdDrop, reactToReceipt, runDrops } from './drops.js';
-import { cmdEmbed, cmdEmbedEdit, field, submitEmbedCreate, submitEmbedEdit } from './embeds.js';
+import { reactToReceipt, runDrops } from './drops.js';
 import { fmConnect } from './fastmoss/client.js';
-import { cmdGmvStats, cmdTopBrands, cmdTopVideos, runDataCommand } from './fastmoss/commands.js';
 import { fmRecheckTick } from './fastmoss/gmv.js';
-import { cmdFirstGlow, glowSeat, glowSkip, glowTick, glowTicketAutoReply } from './firstGlow.js';
-import { announceJoin, cmdJoins } from './joins.js';
+import { glowTick, glowTicketAutoReply } from './firstGlow.js';
+import { announceJoin } from './joins.js';
 import { runNudges } from './nudges.js';
-import { cmdPurge, purgeAutocomplete, purgeButton } from './purge.js';
-import { cacheInvites, cmdInvite, cmdInviteLeaderboard, inviteUses, markReferralLeft, trackReferral } from './referrals.js';
+import { cacheInvites, inviteUses, markReferralLeft, trackReferral } from './referrals.js';
+import { handleInteraction } from './router.js';
 import { memberJoined, memberLeft, startCommunitySync } from './sync.js';
-import { claimTicket, closeTicketButton, closeTicketFlow, cmdTicket, cmdTicketPanel, panelAutocomplete, submitTicketAnswers, submitTicketSetup, ticketOpenButton } from './tickets.js';
-import { buildStartHereMessage, closeTicket, cmdUnverified, handleModal, refreshStartHerePanel, sendWelcomeDM, startVerification, verifyUpkeep } from './verify.js';
+import { refreshStartHerePanel, sendWelcomeDM, verifyUpkeep } from './verify.js';
 import { startWeeklyVirals } from './virals.js';
 
 client.once(Events.ClientReady, async (c) => {
@@ -74,98 +67,7 @@ client.on(Events.GuildMemberRemove, (member) => {
   memberLeft(member);
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
-  if (interaction.isAutocomplete()) {
-    if (interaction.commandName === 'purge') return purgeAutocomplete(interaction).catch((e) => console.error('[autocomplete]', e.message));
-    if (interaction.commandName === 'export') return dealAutocomplete(interaction).catch((e) => console.error('[autocomplete]', e.message));
-    if (interaction.commandName === 'campaign') return campaignAutocomplete(interaction).catch((e) => console.error('[autocomplete]', e.message));
-    if (interaction.commandName === 'ticket-panel') return panelAutocomplete(interaction).catch((e) => console.error('[autocomplete]', e.message));
-    return handleAutocomplete(interaction).catch((e) => console.error('[autocomplete]', e.message));
-  }
-  try {
-    if (interaction.isChatInputCommand() && interaction.commandName === 'setup-start-here') {
-      if (!interaction.memberPermissions.has(P.Administrator)) {
-        return interaction.reply({ content: 'Admins only.', flags: EPHEMERAL });
-      }
-      await interaction.channel.send(buildStartHereMessage());
-      return interaction.reply({ content: 'Start-here panel posted ✨', flags: EPHEMERAL });
-    }
-    if (interaction.isUserContextMenuCommand() && interaction.commandName === 'Creator card') {
-      return await cmdCreator(interaction, interaction.targetUser.id);
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('purge:')) {
-      const [, action, key] = interaction.customId.split(':');
-      return await purgeButton(interaction, action, key);
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('crt:refresh:')) {
-      return await refreshCreatorCard(interaction, interaction.customId.split(':')[2]);
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('glow:')) {
-      const action = interaction.customId.split(':')[1];
-      if (action === 'seat') return await glowSeat(interaction);
-      if (action === 'skip') return await glowSkip(interaction);
-    }
-    if (interaction.isChatInputCommand()) {
-      if (interaction.commandName === 'firstglow') return await cmdFirstGlow(interaction);
-      if (interaction.commandName === 'campaign') return await cmdCampaign(interaction);
-      if (interaction.commandName === 'creator') return await cmdCreator(interaction, interaction.options.getUser('user').id);
-      if (interaction.commandName === 'export') return await cmdExport(interaction);
-      if (interaction.commandName === 'drop') return await cmdDrop(interaction);
-      if (interaction.commandName === 'invite') return await cmdInvite(interaction);
-      if (interaction.commandName === 'inviteleaderboard') return await cmdInviteLeaderboard(interaction);
-      if (interaction.commandName === 'purge') return await cmdPurge(interaction);
-      if (interaction.commandName === 'joins') return await cmdJoins(interaction);
-      if (interaction.commandName === 'unverified') return await cmdUnverified(interaction);
-      if (interaction.commandName === 'gmv-stats') return await runDataCommand(interaction, cmdGmvStats);
-      if (interaction.commandName === 'topvideos') return await runDataCommand(interaction, cmdTopVideos);
-      if (interaction.commandName === 'topbrands') return await runDataCommand(interaction, cmdTopBrands);
-      if (interaction.commandName === 'accounts') return await cmdAccounts(interaction);
-      if (interaction.commandName === 'ticket-panel') return await cmdTicketPanel(interaction);
-      if (interaction.commandName === 'ticket') return await cmdTicket(interaction);
-      if (interaction.commandName === 'embed') return await cmdEmbed(interaction);
-      if (interaction.commandName === 'embed-edit') return await cmdEmbedEdit(interaction);
-      if (interaction.commandName === 'brand-deal') return await cmdBrandDeal(interaction);
-      if (interaction.commandName === 'close-deal') return await cmdCloseDeal(interaction);
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('tkt:')) {
-      const [, action, id] = interaction.customId.split(':');
-      if (action === 'open') return await ticketOpenButton(interaction, id);
-      if (action === 'claim') return await claimTicket(interaction);
-      if (action === 'close') return await closeTicketButton(interaction);
-    }
-    if (interaction.isModalSubmit() && interaction.customId.startsWith('tkt:')) {
-      const [, action, id] = interaction.customId.split(':');
-      if (action === 'setup') return await submitTicketSetup(interaction, id);
-      if (action === 'answers') return await submitTicketAnswers(interaction, id);
-      if (action === 'closemodal') return await closeTicketFlow(interaction, field(interaction, 'reason'));
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('dapp:')) {
-      const [, action, appId] = interaction.customId.split(':');
-      return await handleDecision(interaction, action, appId);
-    }
-    if (interaction.isButton() && interaction.customId.startsWith('deal:apply:')) {
-      return await dealApplyButton(interaction, interaction.customId.split(':')[2]);
-    }
-    if (interaction.isModalSubmit()) {
-      const parts = interaction.customId.split(':');
-      if (parts[0] === 'embed' && parts[1] === 'create') return await submitEmbedCreate(interaction, parts[2]);
-      if (parts[0] === 'embed' && parts[1] === 'edit') return await submitEmbedEdit(interaction, parts[2], parts[3]);
-      if (parts[0] === 'deal' && parts[1] === 'create') return await submitBrandDeal(interaction, parts[2]);
-    }
-    if (interaction.isButton()) {
-      const [ns, action] = interaction.customId.split(':');
-      if (ns !== 'verify') return;
-      if (action === 'close') return await closeTicket(interaction);
-      return await startVerification(interaction); // start, plus form/chat buttons left in old channels
-    }
-    if (interaction.isModalSubmit()) return await handleModal(interaction);
-  } catch (err) {
-    logError('interaction', err, { what: interaction.commandName || interaction.customId, user: interaction.user?.id });
-    const msg = { content: OOPS, flags: EPHEMERAL };
-    if (interaction.deferred || interaction.replied) await interaction.followUp(msg).catch(() => {});
-    else await interaction.reply(msg).catch(() => {});
-  }
-});
+client.on(Events.InteractionCreate, handleInteraction);
 
 client.on(Events.MessageCreate, async (message) => {
   try {

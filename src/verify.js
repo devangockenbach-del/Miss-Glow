@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, PermissionFlagsBits as P, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { EPHEMERAL, config, env } from './core/config.js';
 import { supabase } from './core/db.js';
 import { channelUrl, client, isStaffMember, log, logError, requireStaff } from './core/discord.js';
@@ -284,4 +284,13 @@ export async function refreshStartHerePanel(guild) {
       console.log('[verify] #start-here panel updated to the pop-up flow');
     }
   }
+}
+
+// /setup-start-here: admins post the verify panel in the current channel
+export async function cmdSetupStartHere(interaction) {
+  if (!interaction.memberPermissions.has(P.Administrator)) {
+    return interaction.reply({ content: 'Admins only.', flags: EPHEMERAL });
+  }
+  await interaction.channel.send(buildStartHereMessage());
+  return interaction.reply({ content: 'Start-here panel posted ✨', flags: EPHEMERAL });
 }
