@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, PermissionFlagsBits as P, TextInputStyle } from 'discord.js';
+import { brandStats } from './brandStats.js';
 import { EPHEMERAL, OOPS, config, env } from './core/config.js';
-import { supabase } from './core/db.js';
+import { allRows, supabase } from './core/db.js';
 import { isStaffMember, log, postError, requireStaff } from './core/discord.js';
 import { compact, money, trunc, usd } from './core/format.js';
 import { getAccounts } from './creators/accounts.js';
@@ -382,6 +383,42 @@ export async function cmdCloseDeal(interaction) {
     )],
   });
   return interaction.editReply({ content: `Closed ✨ That deal got **${count ?? 0}** application${count === 1 ? '' : 's'}.` });
+}
+
+// /app-stats: applications per brand. Staff applications (tests) don't count.
+export async function cmdAppStats(interaction) {
+  if (!requireStaff(interaction)) return;
+  await interaction.deferReply({ flags: EPHEMERAL });
+  const [deals, applications, creators, staff] = await Promise.all([
+    allRows(() => supabase.from('brand_deals').select('id, title, submissions_channel_id').order('id')),
+    allRows(() => supabase.from('deal_applications').select('id, deal_id, discord_id, status').order('id')),
+    allRows(() => supabase.from('creators').select('discord_id, gmv_30d_fastmoss').order('discord_id')),
+    allRows(() => supabase.from('discord_members').select('discord_id').eq('is_staff', true).order('discord_id')),
+  ]);
+  const stats = brandStats({
+    deals,
+    applications,
+    gmvById: new Map(creators.map((c) => [c.discord_id, c.gmv_30d_fastmoss])),
+    staffIds: new Set(staff.map((s) => s.discord_id)),
+  });
+  if (!stats.length) return interaction.editReply({ content: 'No brand deal applications yet.' });
+
+  const blocks = stats.map((s) => [
+    `**${s.brand}** · ${s.applications} application${s.applications === 1 ? '' : 's'}`,
+    `Avg GMV: ${s.avgGmv == null ? 'none on file' : `**${usd(s.avgGmv)}** (${s.withGmv} of ${s.creators} creators)`}`,
+    `Accepted: **${s.accepted}**${s.floaters ? ` (${s.floaters} floater${s.floaters === 1 ? '' : 's'})` : ''} · Pending: **${s.pending}**`,
+  ].join('\n'));
+  const pages = [''];
+  for (const b of blocks) {
+    if (pages.at(-1).length + b.length > 3800) pages.push('');
+    pages[pages.length - 1] += `${b}\n\n`;
+  }
+  const sum = (k) => stats.reduce((t, s) => t + s[k], 0);
+  const embeds = pages.map((p) => new EmbedBuilder().setColor(config.colors.mauve).setDescription(p.trim()));
+  embeds[0].setTitle('Brand deal applications 💌');
+  embeds.at(-1).setFooter({ text: `${sum('applications')} applications total. ${sum('waitlisted')} waitlisted and ${sum('passed')} passed aren't listed above. GMV is the last 28 days across each creator's linked TikToks, from their latest check.` });
+  await interaction.editReply({ embeds: [embeds[0]] });
+  for (const e of embeds.slice(1)) await interaction.followUp({ embeds: [e], flags: EPHEMERAL });
 }
 
 export async function dealAutocomplete(interaction) {

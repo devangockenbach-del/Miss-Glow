@@ -5,7 +5,7 @@ import { EPHEMERAL, OOPS } from './core/config.js';
 import { logError } from './core/discord.js';
 import { cmdAccounts, handleAutocomplete } from './creators/accounts.js';
 import { cmdCreator, cmdExport, refreshCreatorCard } from './creators/card.js';
-import { cmdBrandDeal, cmdCloseDeal, dealApplyButton, dealAutocomplete, handleDecision, submitBrandDeal } from './deals.js';
+import { cmdAppStats, cmdBrandDeal, cmdCloseDeal, dealApplyButton, dealAutocomplete, handleDecision, submitBrandDeal } from './deals.js';
 import { cmdDrop } from './drops.js';
 import { cmdEmbed, cmdEmbedEdit, field, submitEmbedCreate, submitEmbedEdit } from './embeds.js';
 import { cmdGmvStats, cmdTopBrands, cmdTopVideos, runDataCommand } from './fastmoss/commands.js';
@@ -38,6 +38,7 @@ const slashCommands = {
   'embed-edit': cmdEmbedEdit,
   'brand-deal': cmdBrandDeal,
   'close-deal': cmdCloseDeal,
+  'app-stats': cmdAppStats,
 };
 
 const userMenus = {

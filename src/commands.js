@@ -104,6 +104,10 @@ export const commands = [
     .setDefaultMemberPermissions(P.ManageMessages)
     .addStringOption((o) => o.setName('message_link').setDescription('Right-click the deal post → Copy Message Link').setRequired(true)),
   new SlashCommandBuilder()
+    .setName('app-stats')
+    .setDescription('Team: applications, average GMV, accepted and pending for each brand 💌')
+    .setDefaultMemberPermissions(P.ManageMessages),
+  new SlashCommandBuilder()
     .setName('ticket-panel')
     .setDescription('Team: build and manage ticket systems 🎫')
     .setDefaultMemberPermissions(P.ManageChannels)
