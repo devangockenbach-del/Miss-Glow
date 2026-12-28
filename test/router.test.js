@@ -17,7 +17,7 @@ beforeAll(async () => {
   mock.module(R('core/discord.js'), () => ({ logError: (...a) => calls.push(['logError', a[0]]) }));
   mock.module(R('creators/accounts.js'), () => fakeModule(['cmdAccounts', 'handleAutocomplete']));
   mock.module(R('creators/card.js'), () => fakeModule(['cmdCreator', 'cmdExport', 'refreshCreatorCard']));
-  mock.module(R('deals.js'), () => fakeModule(['cmdBrandDeal', 'cmdCloseDeal', 'dealApplyButton', 'dealAutocomplete', 'handleDecision', 'submitBrandDeal']));
+  mock.module(R('deals.js'), () => fakeModule(['cmdAppStats', 'cmdBrandDeal', 'cmdCloseDeal', 'dealApplyButton', 'dealAutocomplete', 'handleDecision', 'submitBrandDeal']));
   mock.module(R('drops.js'), () => fakeModule(['cmdDrop']));
   mock.module(R('embeds.js'), () => ({ ...fakeModule(['cmdEmbed', 'cmdEmbedEdit', 'submitEmbedCreate', 'submitEmbedEdit']), field: (_i, k) => `field:${k}` }));
   mock.module(R('fastmoss/commands.js'), () => ({
@@ -69,6 +69,7 @@ const cases = [
   [slash('embed-edit'), [['cmdEmbedEdit']]],
   [slash('brand-deal'), [['cmdBrandDeal']]],
   [slash('close-deal'), [['cmdCloseDeal']]],
+  [slash('app-stats'), [['cmdAppStats']]],
   [slash('not-a-command'), []],
   [menu('Creator card'), [['cmdCreator', 'T1']]],
   [auto('purge'), [['purgeAutocomplete']]],
