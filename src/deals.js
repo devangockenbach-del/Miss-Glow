@@ -8,7 +8,7 @@ import { compact, money, trunc, usd } from './core/format.js';
 import { getAccounts } from './creators/accounts.js';
 import { field, imageFile, parseMessageLink, pendingForms, pingPayload, stash, textRow } from './embeds.js';
 import { rollDay, usage } from './fastmoss/client.js';
-import { fmSummaryField, lookupAccount } from './fastmoss/gmv.js';
+import { fmSummaryField, lookupAccount, savedResult } from './fastmoss/gmv.js';
 import { verifyButtonRow } from './verify.js';
 import { YAP_CHANNEL_ID, dropFooter } from './drops.js';
 
@@ -186,43 +186,27 @@ export async function dealApplyButton(interaction, dealId) {
       perAccount.push(await lookupAccount(interaction.user.id, h, () => { rollDay(); usage.global += 1; }, { suggest: true }));
     }
   }
-  const main = perAccount.find((x) => x.stats)?.stats || null;
-  const fm = main?.row || null;
-  const cs = fm?.commerce_summary || {};
-  const fmGmv = perAccount.length
-    ? await fmSummaryField(perAccount, interaction.user.username)
-    : creator?.gmv_30d_fastmoss != null ? `${usd(creator.gmv_30d_fastmoss)} (last check)` : 'Not checked yet';
-  const accountLines = handles.map((h, i) => {
-    const st = perAccount.find((x) => x.handle === h)?.stats;
-    const stat = st ? ` · ${usd(st.gmv28)} · ${compact(st.row.creator?.follower_count)} followers` : '';
-    return `[@${h}](https://www.tiktok.com/@${h})${i === 0 && handles.length > 1 ? ' ⭐' : ''}${stat}`;
-  }).join('\n') || 'Not on file';
   const embed = new EmbedBuilder()
     .setColor(config.colors.mauve)
     .setTitle(`New application 💌 ${trunc(deal.title, 200)}`)
     .addFields(
       { name: 'Creator', value: `<@${interaction.user.id}>`, inline: true },
       { name: 'Name', value: creator?.full_name || 'Not on file', inline: true },
-      { name: handles.length > 1 ? `TikTok accounts (${handles.length})` : 'TikTok', value: accountLines.slice(0, 1024), inline: handles.length <= 1 },
+      { name: 'TikTok', value: '-' },
       { name: 'Phone', value: phone.value, inline: true },
       { name: 'Reported 30d GMV', value: creator?.gmv_30d_reported != null ? money(creator.gmv_30d_reported) : 'Not on file', inline: true },
-      { name: 'FastMoss 28d GMV', value: fmGmv, inline: true },
+      { name: 'FastMoss 28d GMV', value: '-', inline: true },
     )
     .setTimestamp();
-  if (fm && handles.length <= 1) {
-    embed.addFields(
-      { name: 'Followers', value: compact(fm.creator?.follower_count), inline: true },
-      { name: 'Avg views', value: compact(cs.video_avg_play_count), inline: true },
-      { name: 'Engagement', value: `${Number(cs.engagement_rate_percent || 0).toFixed(2)}%`, inline: true },
-    );
-  }
-  if (fm?.creator?.avatar) embed.setThumbnail(fm.creator.avatar);
+  await applyCardStats(embed, handles, perAccount, interaction.user.username, creator);
   if (deal.message_id) embed.addFields({ name: 'Deal post', value: `[View the deal](https://discord.com/channels/${interaction.guild.id}/${deal.post_channel_id}/${deal.message_id})` });
 
   const subChannel = await interaction.guild.channels.fetch(deal.submissions_channel_id).catch(() => null);
   if (subChannel) {
     await subChannel.send({ embeds: [embed], components: [decisionRow(application.id)], allowedMentions: { parse: [] } }).then((m) =>
-      supabase.from('deal_applications').update({ submission_channel_id: m.channel.id, submission_message_id: m.id }).eq('id', application.id),
+      supabase.from('deal_applications').update({
+        submission_channel_id: m.channel.id, submission_message_id: m.id, gmv_stale: perAccount.some((r) => r.status === 'error'),
+      }).eq('id', application.id),
     ).catch(async (err) => {
       console.error('[deal] submission post failed', err);
       await log(interaction.guild, { content: `⚠️ Couldn't post an application to <#${deal.submissions_channel_id}>. Give Miss Glow access to that channel.`, embeds: [embed] });
@@ -230,6 +214,69 @@ export async function dealApplyButton(interaction, dealId) {
   } else {
     await log(interaction.guild, { content: '⚠️ Submissions channel for this deal no longer exists.', embeds: [embed] });
   }
+}
+
+// Fills in the TikTok and GMV fields on an application card, leaving every other field alone.
+// Used when the card is first posted and again when a failed FastMoss lookup recovers.
+export async function applyCardStats(embed, handles, results, discordUsername, creator = null) {
+  const fm = results.find((r) => r.stats)?.stats.row || {};
+  const cs = fm.commerce_summary || {};
+  const single = handles.length <= 1;
+  const tiktok = {
+    name: single ? 'TikTok' : `TikTok accounts (${handles.length})`,
+    value: handles.map((h, i) => {
+      const st = results.find((r) => r.handle === h)?.stats;
+      const followers = st?.row.creator?.follower_count;
+      return `[@${h}](https://www.tiktok.com/@${h})${i === 0 && !single ? ' ⭐' : ''}${st ? ` · ${usd(st.gmv28)}` : ''}${followers != null ? ` · ${compact(followers)} followers` : ''}`;
+    }).join('\n').slice(0, 1024) || 'Not on file',
+    inline: single,
+  };
+  const gmv = {
+    name: 'FastMoss 28d GMV',
+    value: results.length ? await fmSummaryField(results, discordUsername)
+      : creator?.gmv_30d_fastmoss != null ? `${usd(creator.gmv_30d_fastmoss)} (last check)` : 'Not checked yet',
+    inline: true,
+  };
+  const extra = single && fm.commerce_summary ? [
+    { name: 'Followers', value: compact(fm.creator?.follower_count), inline: true },
+    { name: 'Avg views', value: compact(cs.video_avg_play_count), inline: true },
+    { name: 'Engagement', value: `${Number(cs.engagement_rate_percent || 0).toFixed(2)}%`, inline: true },
+  ] : [];
+  const fields = (embed.data.fields || []).filter((f) => !['Followers', 'Avg views', 'Engagement'].includes(f.name));
+  embed.setFields(...fields.flatMap((f) => (/^TikTok( accounts \(\d+\))?$/.test(f.name) ? [tiktok] : f.name === gmv.name ? [gmv, ...extra] : [f])));
+  if (fm.creator?.avatar) embed.setThumbnail(fm.creator.avatar);
+  return embed;
+}
+
+// Cards posted while FastMoss was down get their numbers once every account has an answer.
+// Reads saved results only, so it costs no FastMoss credits. Runs after each recheck.
+export async function refreshStaleCards(guild) {
+  if (!supabase) return;
+  const { data: apps, error } = await supabase.from('deal_applications')
+    .select('id, discord_id, submission_channel_id, submission_message_id')
+    .eq('gmv_stale', true).in('status', ['pending', 'waitlisted', 'floater']).order('id').limit(100);
+  if (error) throw error;
+  const byCreator = Map.groupBy(apps || [], (a) => a.discord_id);
+  let updated = 0;
+  for (const [discordId, cards] of byCreator) {
+    const accounts = (await getAccounts(discordId)).slice(0, 5);
+    if (!accounts.length || accounts.some((a) => !a.fm_status || a.fm_status === 'error')) continue;
+    const { data: creator } = await supabase.from('creators').select('discord_username').eq('discord_id', discordId).maybeSingle();
+    for (const card of cards) {
+      try {
+        const channel = await guild.channels.fetch(card.submission_channel_id);
+        const message = await channel.messages.fetch({ message: card.submission_message_id, force: true });
+        const embed = EmbedBuilder.from(message.embeds[0]);
+        await applyCardStats(embed, accounts.map((a) => a.tiktok_handle), accounts.map(savedResult), creator?.discord_username);
+        await message.edit({ embeds: [embed] });
+        updated += 1;
+      } catch (err) {
+        if (![10003, 10008].includes(err?.code)) { logError('deal-refresh', err, { app: card.id }); continue; } // deleted card or channel: nothing to update
+      }
+      await supabase.from('deal_applications').update({ gmv_stale: false }).eq('id', card.id);
+    }
+  }
+  if (updated) console.log(`[deal] ${updated} application card(s) updated with recovered GMV`);
 }
 
 // ---------- Approve / Waitlist / Pass ----------

@@ -1,18 +1,26 @@
 import { env } from '../core/config.js';
 import { getSync, setSync, supabase } from '../core/db.js';
-import { sleep, todayKey, usd } from '../core/format.js';
+import { sleep, todayKey, ts, usd } from '../core/format.js';
 import { getAccounts } from '../creators/accounts.js';
 import { cached, fmCache, fmCall } from './client.js';
 
-export async function saveFastmossGmv(discordId, gmv, handle, uid = null) {
+// Saves a successful lookup. fm_stats keeps the few fields staff cards show, so a repeat lookup within
+// a day needs no FastMoss call. It stays empty when the price check failed, so the next lookup runs again.
+export async function saveFastmossGmv(discordId, stats, handle) {
   if (!supabase) return;
-  if (handle) {
-    await supabase.from('creator_accounts').update({
-      gmv_28d_fastmoss: gmv, fm_status: 'found', fm_checked_at: new Date().toISOString(), fm_next_check_at: null, fm_error: null,
-      ...(uid ? { fm_uid: String(uid) } : {}),
-    }).eq('tiktok_handle', handle);
-  }
-  await recomputeCreatorGmv(discordId, gmv);
+  const { creator: c = {}, commerce_summary: cs = {} } = stats.row || {};
+  await supabase.from('creator_accounts').update({
+    gmv_28d_fastmoss: stats.gmv28, fm_status: 'found', fm_checked_at: new Date().toISOString(), fm_next_check_at: null, fm_error: null,
+    fm_stats: stats.partial ? null : {
+      row: {
+        creator: { uid: c.uid, unique_id: c.unique_id, follower_count: c.follower_count, avatar: c.avatar },
+        commerce_summary: { video_avg_play_count: cs.video_avg_play_count, engagement_rate_percent: cs.engagement_rate_percent },
+      },
+      glitchGmv: stats.glitchGmv,
+    },
+    ...(c.uid ? { fm_uid: String(c.uid) } : {}),
+  }).eq('tiktok_handle', handle);
+  await recomputeCreatorGmv(discordId, stats.gmv28);
 }
 export async function recomputeCreatorGmv(discordId, fallback = null) {
   const accounts = await getAccounts(discordId);
@@ -23,12 +31,37 @@ export async function recomputeCreatorGmv(discordId, fallback = null) {
 
 // ---------- FastMoss lookups with a recorded outcome ----------
 // Every account ends up found / not_tracked / error, so staff never see a bare "Not found".
-// Errors are rechecked hourly, untracked accounts monthly (new accounts get indexed over time).
-export const FM_RECHECK = { error: 3600 * 1000, not_tracked: 30 * 24 * 3600 * 1000 };
-export async function lookupAccount(discordId, handle, onSpend, { fresh = false, suggest = false } = {}) {
+// Errors are rechecked every 15 min, untracked accounts monthly (new accounts get indexed over time).
+// FastMoss updates daily, so an answer under a day old is reused instead of paying for another call.
+export const FM_RECHECK = { error: 15 * 60 * 1000, not_tracked: 30 * 24 * 3600 * 1000 };
+export const FM_REUSE = 24 * 3600 * 1000;
+
+// What the database knows about an account, in the same shape as a live lookup.
+// On an error, stats still holds the last saved GMV if there is one. fm_checked_at is the last time FastMoss answered.
+export function savedResult(acct) {
+  const stats = acct.gmv_28d_fastmoss == null ? null
+    : { row: {}, glitchGmv: 0, ...acct.fm_stats, gmv28: Number(acct.gmv_28d_fastmoss) };
+  const suggestion = acct.fm_suggestion && acct.fm_suggestion !== '-' ? acct.fm_suggestion : null;
+  return { handle: acct.tiktok_handle, status: acct.fm_status, stats, suggestion, checkedAt: acct.fm_checked_at || null };
+}
+function reusable(acct) {
+  if (!acct?.fm_checked_at || Date.now() - Date.parse(acct.fm_checked_at) > FM_REUSE) return false;
+  return acct.fm_status === 'not_tracked' || (acct.gmv_28d_fastmoss != null && !!acct.fm_stats);
+}
+
+// Someone applying to several deals at once shares one lookup
+const inFlight = new Map();
+export function lookupAccount(discordId, handle, onSpend, opts = {}) {
+  if (inFlight.has(handle)) return inFlight.get(handle);
+  const p = runLookup(discordId, handle, onSpend, opts).finally(() => inFlight.delete(handle));
+  inFlight.set(handle, p);
+  return p;
+}
+async function runLookup(discordId, handle, onSpend, { fresh = false, suggest = false } = {}) {
   const { data: acct } = supabase
-    ? await supabase.from('creator_accounts').select('fm_uid, fm_suggestion').eq('tiktok_handle', handle).maybeSingle()
+    ? await supabase.from('creator_accounts').select('*').eq('tiktok_handle', handle).maybeSingle()
     : { data: null };
+  if (!fresh && reusable(acct)) return { ...savedResult(acct), ...(acct.fm_status === 'error' ? { status: 'found' } : {}) };
   if (fresh) { fmCache.delete(`creator:${handle}`); fmCache.delete(`creatorproducts:${handle}`); }
   const now = Date.now();
   try {
@@ -38,7 +71,7 @@ export async function lookupAccount(discordId, handle, onSpend, { fresh = false,
       stats = await getCreatorStats(handle, onSpend);
     }
     if (stats) {
-      await saveFastmossGmv(discordId, stats.gmv28, handle, stats.row?.creator?.uid);
+      await saveFastmossGmv(discordId, stats, handle);
       return { handle, status: 'found', stats };
     }
     let suggestion = acct?.fm_suggestion || null;
@@ -47,7 +80,7 @@ export async function lookupAccount(discordId, handle, onSpend, { fresh = false,
     }
     if (supabase) {
       await supabase.from('creator_accounts').update({
-        fm_status: 'not_tracked', gmv_28d_fastmoss: null, fm_checked_at: new Date(now).toISOString(),
+        fm_status: 'not_tracked', gmv_28d_fastmoss: null, fm_stats: null, fm_checked_at: new Date(now).toISOString(),
         fm_next_check_at: new Date(now + FM_RECHECK.not_tracked).toISOString(), fm_error: null,
         ...(suggestion ? { fm_suggestion: suggestion } : {}),
       }).eq('tiktok_handle', handle);
@@ -58,11 +91,11 @@ export async function lookupAccount(discordId, handle, onSpend, { fresh = false,
     console.error('[fastmoss] lookup failed', handle, err.message);
     if (supabase) {
       await supabase.from('creator_accounts').update({
-        fm_status: 'error', fm_checked_at: new Date(now).toISOString(), fm_error: String(err.message || '').slice(0, 300),
+        fm_status: 'error', fm_error: String(err.message || '').slice(0, 300),
         fm_next_check_at: new Date(now + FM_RECHECK.error).toISOString(),
       }).eq('tiktok_handle', handle).then(() => {}, () => {});
     }
-    return { handle, status: 'error', error: err.message };
+    return { ...(acct ? savedResult(acct) : { stats: null }), handle, status: 'error', error: err.message };
   }
 }
 
@@ -91,30 +124,33 @@ export async function growiGmvFor(handles, discordUsername) {
 }
 
 // One line per account for staff embeds
+const lastCheck = (r) => (r.checkedAt ? `last check ${ts(r.checkedAt, 'd')}` : 'older check');
 export function fmAccountLabel(r) {
-  if (r.status === 'found') return usd(r.stats.gmv28);
-  if (r.status === 'error') return 'FastMoss was down, rechecking';
+  if (r.stats) return `${usd(r.stats.gmv28)}${r.status === 'error' ? ` (${lastCheck(r)})` : ''}`;
+  if (r.status === 'error') return 'FastMoss is down, rechecking';
   if (r.status === 'not_tracked') return `not tracked by FastMoss${r.suggestion ? ` (maybe ${r.suggestion.split(',').map((u) => `@${u}`).join(', ')}?)` : ''}`;
   return 'not checked yet';
 }
-// The FastMoss GMV field for staff embeds, with the Growi fallback
+// The FastMoss GMV field for staff embeds: live or saved FastMoss number first, Growi only when FastMoss has none
 export async function fmSummaryField(results, discordUsername) {
-  const found = results.filter((r) => r.status === 'found');
-  const total = found.reduce((s, r) => s + (r.stats.gmv28 || 0), 0);
-  const glitch = found.reduce((s, r) => s + (r.stats.glitchGmv || 0), 0);
+  const known = results.filter((r) => r.stats);
+  const glitch = known.reduce((s, r) => s + (r.stats.glitchGmv || 0), 0);
+  const old = known.filter((r) => r.status === 'error');
   const lines = [];
-  if (found.length) lines.push(`**${usd(total)}**${results.length > 1 ? ' (all accounts)' : ''}`);
-  else if (results.some((r) => r.status === 'error')) lines.push('FastMoss was down. Rechecking automatically.');
+  if (known.length) lines.push(`**${usd(known.reduce((s, r) => s + (r.stats.gmv28 || 0), 0))}**${results.length > 1 ? ' (all accounts)' : ''}`);
+  else if (results.some((r) => r.status === 'error')) lines.push('FastMoss is down, rechecking');
   else lines.push('Not tracked by FastMoss');
   if (results.length > 1) {
     for (const r of results) lines.push(`@${r.handle}: ${fmAccountLabel(r)}`);
-  } else if (results[0]?.suggestion) {
+  } else if (old.length) {
+    lines.push(`FastMoss is down, ${lastCheck(old[0])}. Rechecking.`);
+  } else if (results[0]?.suggestion && !known.length) {
     lines.push(`Maybe ${results[0].suggestion.split(',').map((u) => `@${u}`).join(', ')}? (check before linking)`);
   }
   if (glitch > 0) lines.push(`${usd(glitch)} placeholder-price GMV removed`);
-  if (!found.length) {
+  if (!known.length) {
     const g = await growiGmvFor(results.map((r) => r.handle), discordUsername).catch(() => null);
-    if (g) lines.push(`Growi 30d GMV: **${usd(g.gmv_30d)}** (@${g.tiktok_handle})`);
+    if (g) lines.push(`Growi 30d estimate: **${usd(g.gmv_30d)}** (@${g.tiktok_handle})`);
   }
   return [...new Set(lines)].join('\n').slice(0, 1024);
 }
@@ -135,8 +171,10 @@ export async function getCreatorStats(handle, onSpend, uid = null) {
   const row = search.data?.list?.[0];
   if (!row) return null;
 
+  // A $1,000+ product can't be behind a total under $1,000, so small accounts skip the second call
   let glitchGmv = 0;
-  if ((row.commerce_summary?.day28_gmv || 0) > 0 && row.creator?.uid) {
+  let partial = false;
+  if ((row.commerce_summary?.day28_gmv || 0) >= 1000 && row.creator?.uid) {
     try {
       const products = await cached(`creatorproducts:${handle}`, 6, () =>
         fmCall('creator_product_list', {
@@ -150,6 +188,7 @@ export async function getCreatorStats(handle, onSpend, uid = null) {
         if (isPlaceholderPrice(prod.floor_price, prod.category_id_l1, prod.product_rating)) glitchGmv += Number(prod.gmv) || 0;
       }
     } catch (err) {
+      partial = true;
       console.error('[fastmoss] product check failed', err.message);
     }
   }
@@ -157,6 +196,7 @@ export async function getCreatorStats(handle, onSpend, uid = null) {
   return {
     row,
     glitchGmv,
+    partial,
     gmv28: Math.max(0, (cs.day28_gmv || 0) - glitchGmv),
     lifetimeGmv: Math.max(0, (cs.total_gmv || 0) - glitchGmv),
   };
@@ -164,9 +204,9 @@ export async function getCreatorStats(handle, onSpend, uid = null) {
 
 // ---------- FastMoss background recheck ----------
 // Works through accounts that were never checked, hit a FastMoss error, or are due a recheck.
-// Order: errors first, then never-checked (newest first), then untracked. Credit-capped per day
-// (FASTMOSS_RECHECK_DAILY, default 20) plus a one-time backfill allowance kept in sync_state
-// 'fm_backfill' (default 300) for accounts never checked. Found accounts aren't refreshed here:
+// Order: errors first, then never-checked (newest first), then untracked. Errors always get rechecked;
+// the rest is credit-capped per day (FASTMOSS_RECHECK_DAILY, default 20), plus a one-time backfill allowance
+// in sync_state 'fm_backfill' (default 300) for accounts never checked. Found accounts aren't refreshed here:
 // deal applications, /gmv-stats and the creator card's Refresh button pull them live.
 export const FM_RECHECK_DAILY = Number(env.FASTMOSS_RECHECK_DAILY || 20);
 export let fmRecheckRunning = false;
@@ -174,32 +214,35 @@ export async function fmRecheckTick() {
   if (!supabase || !env.FASTMOSS_API_KEY || fmRecheckRunning) return;
   fmRecheckRunning = true;
   try {
-    const day = todayKey();
-    const budget = (await getSync('fm_recheck_budget'))?.value;
-    let used = budget?.day === day ? Number(budget.used) || 0 : 0;
-    const backfillRow = (await getSync('fm_backfill'))?.value;
-    let backfill = backfillRow ? Number(backfillRow.remaining) || 0 : 300;
     const nowIso = new Date().toISOString();
     const { data: due } = await supabase.from('creator_accounts')
       .select('discord_id, tiktok_handle, fm_status, added_at')
       .or(`fm_status.is.null,and(fm_status.neq.found,fm_next_check_at.lte."${nowIso}")`)
       .limit(500);
+    if (!due?.length) return;
+    const day = todayKey();
+    const budget = (await getSync('fm_recheck_budget'))?.value;
+    let used = budget?.day === day ? Number(budget.used) || 0 : 0;
+    const backfillRow = (await getSync('fm_backfill'))?.value;
+    let backfill = backfillRow ? Number(backfillRow.remaining) || 0 : 300;
     const rank = (a) => (a.fm_status === 'error' ? 0 : a.fm_status == null ? 1 : 2);
-    const queue = (due || []).sort((a, b) => rank(a) - rank(b) || String(b.added_at).localeCompare(String(a.added_at))).slice(0, 12);
+    const queue = due.sort((a, b) => rank(a) - rank(b) || String(b.added_at).localeCompare(String(a.added_at))).slice(0, 12);
     let done = 0;
     for (const a of queue) {
       const fromBackfill = a.fm_status == null && backfill > 0;
-      if (!fromBackfill && used >= FM_RECHECK_DAILY) break;
+      const free = a.fm_status === 'error'; // failed lookups never wait on the daily budget
+      if (!free && !fromBackfill && used >= FM_RECHECK_DAILY) break;
       let spent = 0;
       const r = await lookupAccount(a.discord_id, a.tiktok_handle, () => { spent += 1; }, { fresh: true });
-      if (fromBackfill) backfill = Math.max(0, backfill - spent); else used += spent;
+      if (fromBackfill) backfill = Math.max(0, backfill - spent); else if (!free) used += spent;
       done += 1;
       if (r.status === 'error') break; // FastMoss is down: stop and try next tick
       await sleep(2000);
     }
+    if (!done) return;
     await setSync('fm_recheck_budget', { day, used });
     await setSync('fm_backfill', { remaining: backfill });
-    if (done) console.log(`[fastmoss] recheck: ${done} account(s), ${used}/${FM_RECHECK_DAILY} daily credits, backfill left ${backfill}`);
+    console.log(`[fastmoss] recheck: ${done} account(s), ${used}/${FM_RECHECK_DAILY} daily credits, backfill left ${backfill}`);
   } catch (err) {
     console.error('[fastmoss] recheck failed', err.message);
   } finally {
