@@ -91,6 +91,7 @@ export const commands = [
       .addChannelTypes(ChannelType.GuildText))
     .addStringOption((o) => o.setName('ping').setDescription('Who to ping (default @everyone)').setRequired(false)
       .addChoices({ name: '@everyone', value: 'everyone' }, { name: '@here', value: 'here' }, { name: 'No ping', value: 'none' }))
+    .addStringOption((o) => o.setName('end_date').setDescription('Closes by itself then, Eastern time: Jan 8, Jan 8 6pm, Friday 5pm').setRequired(false).setMaxLength(60).setAutocomplete(true))
     .addAttachmentOption((o) => o.setName('image').setDescription('Optional product or brand image').setRequired(false))
     .addStringOption((o) => o.setName('campaign_link').setDescription('Campaign registration link sent on approval').setRequired(false).setMaxLength(500))
     .addStringOption((o) => o.setName('trybe_link').setDescription('Trybe registration link sent on approval').setRequired(false).setMaxLength(500))
@@ -100,9 +101,10 @@ export const commands = [
       .addChannelTypes(ChannelType.GuildCategory)),
   new SlashCommandBuilder()
     .setName('close-deal')
-    .setDescription('Team: close applications on a brand deal 🔒')
+    .setDescription('Team: close applications on a brand deal, now or on a date 🔒')
     .setDefaultMemberPermissions(P.ManageMessages)
-    .addStringOption((o) => o.setName('message_link').setDescription('Right-click the deal post → Copy Message Link').setRequired(true)),
+    .addStringOption((o) => o.setName('message_link').setDescription('Right-click the deal post → Copy Message Link').setRequired(true))
+    .addStringOption((o) => o.setName('end_date').setDescription('Close later instead of now (sets or changes the end date): Jan 8 6pm').setRequired(false).setMaxLength(60).setAutocomplete(true)),
   new SlashCommandBuilder()
     .setName('app-stats')
     .setDescription('Team: applications, average GMV, accepted and pending for each brand 💌')

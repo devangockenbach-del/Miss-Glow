@@ -23,7 +23,7 @@ Package versions are pinned in `package.json` and `bun.lock`, so every deploy in
 | `src/verify.js` | Verification pop-up form, #start-here panel, /unverified, old-channel cleanup |
 | `src/creators/` | TikTok accounts (/accounts), validation, creator card and /export |
 | `src/fastmoss/` | FastMoss client, GMV lookups and recheck, /gmv-stats /topvideos /topbrands |
-| `src/deals.js` | Brand deals: post, apply, Approve / Floater / Pass, close, /app-stats |
+| `src/deals.js` | Brand deals: post, apply, Approve / Floater / Pass, close (by hand or at the end date), /app-stats |
 | `src/brandStats.js` | Groups applications by brand for /app-stats |
 | `src/tickets.js` | Ticket panels and tickets |
 | `src/embeds.js` | /embed and /embed-edit |

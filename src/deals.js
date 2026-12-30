@@ -2,13 +2,21 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder
 import { brandName, brandStats } from './brandStats.js';
 import { EPHEMERAL, OOPS, config, env } from './core/config.js';
 import { allRows, supabase } from './core/db.js';
-import { isStaffMember, log, postError, requireStaff } from './core/discord.js';
+import { channelUrl, findChannel, isStaffMember, log, logError, postError, requireStaff } from './core/discord.js';
+import { formatEndDate, parseEndDate } from './core/endDate.js';
 import { compact, money, trunc, usd } from './core/format.js';
 import { getAccounts } from './creators/accounts.js';
 import { field, imageFile, parseMessageLink, pendingForms, pingPayload, stash, textRow } from './embeds.js';
 import { rollDay, usage } from './fastmoss/client.js';
 import { fmSummaryField, lookupAccount } from './fastmoss/gmv.js';
 import { verifyButtonRow } from './verify.js';
+import { YAP_CHANNEL_ID, dropFooter } from './drops.js';
+
+const applyByField = (deal) => ({
+  name: '⏰ Apply by',
+  value: deal.ends_at ? `${deal.deadline} (<t:${Math.floor(new Date(deal.ends_at) / 1000)}:R>)` : deal.deadline.slice(0, 1024),
+  inline: true,
+});
 
 // /brand-deal
 export function buildDealEmbed(deal, imageName) {
@@ -18,7 +26,7 @@ export function buildDealEmbed(deal, imageName) {
     .setDescription(`# ${deal.title}\n\n${deal.description}`)
     .setFooter({ text: 'One tap to apply. Big goals look good on you 💖' });
   if (deal.requirements) embed.addFields({ name: '🎀 The details', value: deal.requirements.slice(0, 1024) });
-  if (deal.deadline) embed.addFields({ name: '⏰ Apply by', value: deal.deadline.slice(0, 1024), inline: true });
+  if (deal.deadline) embed.addFields(applyByField(deal));
   if (imageName) embed.setImage(`attachment://${imageName}`);
   return embed;
 }
@@ -29,6 +37,10 @@ export async function cmdBrandDeal(interaction) {
   if (att && !att.contentType?.startsWith('image/')) {
     return interaction.reply({ content: 'That needs to be an image file (PNG, JPG or GIF).', flags: EPHEMERAL });
   }
+  // Checked before the form opens, so a typo never costs anyone a filled-out form
+  const endText = interaction.options.getString('end_date');
+  const end = endText ? parseEndDate(endText) : null;
+  if (end?.error) return interaction.reply({ content: end.error, flags: EPHEMERAL });
   const links = {};
   for (const [opt, col] of [['campaign_link', 'campaign_link'], ['trybe_link', 'trybe_link'], ['whatsapp_link', 'whatsapp_link']]) {
     const v = (interaction.options.getString(opt) || '').trim();
@@ -44,6 +56,7 @@ export async function cmdBrandDeal(interaction) {
     ping: interaction.options.getString('ping') || 'everyone',
     image: imageFile(att),
     links,
+    endsAt: end?.date.toISOString() || null,
     approvalRoleId: interaction.options.getRole('approval_role')?.id || null,
     dealRoomCategoryId: interaction.options.getChannel('deal_room_category')?.id || null,
   });
@@ -54,7 +67,6 @@ export async function cmdBrandDeal(interaction) {
       textRow('title', 'Deal title (shows in big text)', { required: true, placeholder: 'medicube x Skinfluence: PAID collab 💸' }),
       textRow('description', 'Describe the deal', { style: TextInputStyle.Paragraph, required: true, max: 3000, placeholder: "What's the deal, what's the pay, what do creators get..." }),
       textRow('requirements', 'Requirements / perks (optional)', { style: TextInputStyle.Paragraph, max: 1000, placeholder: '• 5K+ GMV in the last 30 days\n• 2 videos in 14 days\n• Free full-size products' }),
-      textRow('deadline', 'Apply by (optional)', { max: 100, placeholder: 'Friday, Oct 24' }),
       textRow('acceptance', 'Acceptance message ({user}, {deal} work)', {
         style: TextInputStyle.Paragraph, max: 2000,
         value: DEFAULT_ACCEPTANCE,
@@ -73,7 +85,8 @@ export async function submitBrandDeal(interaction, key) {
     title: field(interaction, 'title'),
     description: field(interaction, 'description'),
     requirements: field(interaction, 'requirements') || null,
-    deadline: field(interaction, 'deadline') || null,
+    deadline: p.endsAt ? formatEndDate(new Date(p.endsAt)) : null,
+    ends_at: p.endsAt,
     post_channel_id: p.postChannelId,
     submissions_channel_id: p.submissionsChannelId,
     created_by: interaction.user.id,
@@ -99,6 +112,7 @@ export async function submitBrandDeal(interaction, key) {
     await supabase.from('brand_deals').update({ message_id: msg.id }).eq('id', saved.id);
     pendingForms.delete(key);
     const setup = [
+      p.endsAt ? `✅ Closes by itself ${deal.deadline}, then I'll post in <#${YAP_CHANNEL_ID}>` : '➖ No end date (stays open until you run `/close-deal`)',
       p.links.campaign_link ? '✅ Campaign registration link' : '➖ No campaign link',
       p.links.trybe_link ? '✅ Trybe link' : '➖ No Trybe link',
       p.links.whatsapp_link ? '✅ WhatsApp group link' : '➖ No WhatsApp link',
@@ -106,7 +120,7 @@ export async function submitBrandDeal(interaction, key) {
       p.dealRoomCategoryId ? `✅ Private deal room opens in <#${p.dealRoomCategoryId}>` : '➖ No deal rooms (acceptance goes by DM)',
     ].join('\n');
     return interaction.editReply({
-      content: `Brand deal is live in <#${p.postChannelId}> 💌 [Jump to it](${msg.url})\nApplications will land in <#${p.submissionsChannelId}> with Approve / Floater / Pass buttons.\n\n**When you approve someone:**\n${setup}\n\nClose it anytime with \`/close-deal\` and the message link.`,
+      content: `Brand deal is live in <#${p.postChannelId}> 💌 [Jump to it](${msg.url})\nApplications will land in <#${p.submissionsChannelId}> with Approve / Floater / Pass buttons.\n\n**Setup:**\n${setup}\n\nClose it anytime with \`/close-deal\` and the message link.`,
     });
   } catch (err) {
     console.error('[deal] post failed', err);
@@ -126,7 +140,7 @@ export async function dealApplyButton(interaction, dealId) {
     supabase.from('brand_deals').select('*').eq('id', dealId).maybeSingle(),
     supabase.from('creators').select('*').eq('discord_id', interaction.user.id).maybeSingle(),
   ]);
-  if (!deal || deal.status !== 'open') {
+  if (!deal || deal.status !== 'open' || (deal.ends_at && new Date(deal.ends_at) <= new Date())) {
     return interaction.editReply({ content: 'This deal just closed. More are on the way, so keep an eye on the channel 💌' });
   }
   if (!creator) {
@@ -388,24 +402,88 @@ export async function handleDecision(interaction, action, appId) {
   });
 }
 
+const closedRow = (dealId) => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId(`deal:apply:${dealId}`).setLabel('Applications closed').setEmoji('🔒').setStyle(ButtonStyle.Secondary).setDisabled(true),
+);
+
+// /close-deal with an end_date: set or change when an open deal closes itself
+async function scheduleClose(interaction, msg, dealId, date) {
+  const deal = { ends_at: date.toISOString(), deadline: formatEndDate(date) };
+  const { data, error } = await supabase.from('brand_deals').update(deal).eq('id', dealId).eq('status', 'open').select('id');
+  if (error) throw error;
+  if (!data.length) return interaction.editReply({ content: 'That deal is already closed.' });
+  const embed = EmbedBuilder.from(msg.embeds[0]);
+  embed.setFields(...(embed.data.fields || []).filter((f) => f.name !== '⏰ Apply by'), applyByField(deal));
+  const shown = await msg.edit({ embeds: [embed] }).then(() => true).catch(() => false);
+  return interaction.editReply({ content: `Set ✨ That deal closes by itself **${deal.deadline}**, then I'll post in <#${YAP_CHANNEL_ID}>.${shown ? '' : "\n⚠️ I couldn't update the date shown on the post."}` });
+}
+
+export function dealClosedNotice(deal, guildId) {
+  const embed = new EmbedBuilder().setColor(config.colors.mauve)
+    .setDescription([
+      `🔒 **Applications for ${brandName(deal.title)} are now closed.**`,
+      '',
+      "Thank you to everyone who applied 💖 Our team reviews every application by hand, and you'll hear from me in your DMs either way.",
+      '',
+      'Missed this one? New deals go up regularly, so keep an eye on the channel ✨',
+    ].join('\n'))
+    .setFooter(dropFooter);
+  const button = new ButtonBuilder().setLabel('See open deals').setEmoji('💌').setStyle(ButtonStyle.Link).setURL(channelUrl(guildId, deal.post_channel_id));
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(button)], allowedMentions: { parse: [] } };
+}
+
+// Runs every minute. Flipping open -> closed in one update means each deal is announced once,
+// and deals that ended while the bot was offline are picked up at the next run.
+export async function closeEndedDeals(guild) {
+  if (!supabase) return;
+  const { data: ended, error } = await supabase.from('brand_deals').update({ status: 'closed' })
+    .eq('status', 'open').lte('ends_at', new Date().toISOString()).select('*');
+  if (error) throw error;
+  for (const deal of ended) {
+    try {
+      const channel = await guild.channels.fetch(deal.post_channel_id);
+      const msg = await channel.messages.fetch(deal.message_id);
+      await msg.edit({ components: [closedRow(deal.id)] });
+    } catch (err) { logError('deal-close-post', err, { deal: deal.id }); }
+    try {
+      const yap = findChannel(guild, 'GIRL_TALK_CHANNEL_ID', 'yap', YAP_CHANNEL_ID);
+      if (!yap) throw new Error("can't find #yap");
+      await yap.send(dealClosedNotice(deal, guild.id));
+    } catch (err) { logError('deal-close-yap', err, { deal: deal.id }); }
+    console.log(`[deal] closed at end date: ${deal.id}`);
+  }
+}
+
+// Shows the team exactly how their end date will be read while they type
+export async function endDateAutocomplete(interaction) {
+  const typed = String(interaction.options.getFocused() || '');
+  const options = (typed ? [typed] : ['tomorrow', 'friday', 'sunday']).map((t) => parseEndDate(t)).filter((r) => r.date);
+  return interaction.respond(options.map(({ date }) => {
+    const label = formatEndDate(date);
+    const year = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(date);
+    return { name: label, value: label.replace(' at ', ` ${year} at `) };
+  }));
+}
+
 // /close-deal
 export async function cmdCloseDeal(interaction) {
   if (!requireStaff(interaction)) return;
   const ids = parseMessageLink(interaction.options.getString('message_link'));
   if (!ids) return interaction.reply({ content: 'Paste the deal message link: right-click it → Copy Message Link 💕', flags: EPHEMERAL });
+  const endText = interaction.options.getString('end_date');
+  const end = endText ? parseEndDate(endText) : null;
+  if (end?.error) return interaction.reply({ content: end.error, flags: EPHEMERAL });
   await interaction.deferReply({ flags: EPHEMERAL });
   const channel = await interaction.guild.channels.fetch(ids.channelId).catch(() => null);
   const msg = channel ? await channel.messages.fetch(ids.messageId).catch(() => null) : null;
   const btn = msg?.components?.flatMap((r) => r.components).find((c) => c.customId?.startsWith('deal:apply:'));
   if (!btn) return interaction.editReply({ content: "That message isn't a brand deal I posted 🙈" });
   const dealId = btn.customId.split(':')[2];
-  await supabase.from('brand_deals').update({ status: 'closed' }).eq('id', dealId);
+  if (end) return scheduleClose(interaction, msg, dealId, end.date);
+  const { error } = await supabase.from('brand_deals').update({ status: 'closed' }).eq('id', dealId);
+  if (error) throw error;
   const { count } = await supabase.from('deal_applications').select('id', { count: 'exact', head: true }).eq('deal_id', dealId);
-  await msg.edit({
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(btn.customId).setLabel('Applications closed').setEmoji('🔒').setStyle(ButtonStyle.Secondary).setDisabled(true),
-    )],
-  });
+  await msg.edit({ components: [closedRow(dealId)] });
   return interaction.editReply({ content: `Closed ✨ That deal got **${count ?? 0}** application${count === 1 ? '' : 's'}.` });
 }
 
