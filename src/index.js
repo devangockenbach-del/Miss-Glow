@@ -5,7 +5,7 @@ import { commands } from './commands.js';
 import { config, env } from './core/config.js';
 import { client, logError } from './core/discord.js';
 import { HOUR } from './core/format.js';
-import { closeEndedDeals } from './deals.js';
+import { closeEndedDeals, refreshStaleCards } from './deals.js';
 import { reactToReceipt, runDrops } from './drops.js';
 import { fmConnect } from './fastmoss/client.js';
 import { fmRecheckTick } from './fastmoss/gmv.js';
@@ -52,8 +52,9 @@ client.once(Events.ClientReady, async (c) => {
     console.warn('[fastmoss] FASTMOSS_API_KEY not set. Data commands will fail until it is added.');
   } else {
     await fmConnect();
-    setTimeout(() => fmRecheckTick(), 90 * 1000);
-    setInterval(() => fmRecheckTick(), 5 * 60 * 1000);
+    const recheck = () => fmRecheckTick().then(() => guild && refreshStaleCards(guild)).catch((e) => logError('fastmoss-recheck', e));
+    setTimeout(recheck, 90 * 1000);
+    setInterval(recheck, 5 * 60 * 1000);
     console.log('[fastmoss] recheck scheduled every 5 min');
   }
 });

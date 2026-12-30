@@ -60,7 +60,7 @@ export async function cmdGmvStats(interaction) {
   const female = row.audience_summary?.gender_distribution?.find((g) => g.gender === 'female')?.percentage;
   const topAge = [...(row.audience_summary?.age_distribution || [])].sort((a, b) => b.percentage - a.percentage)[0];
 
-  if (ownAccount) saveFastmossGmv(interaction.user.id, stats.gmv28, handle, row.creator?.uid).catch(() => {});
+  if (ownAccount) saveFastmossGmv(interaction.user.id, stats, handle).catch(() => {});
 
   const embed = new EmbedBuilder()
     .setColor(config.colors.mauve)

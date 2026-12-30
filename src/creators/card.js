@@ -5,7 +5,7 @@ import { isStaffMember, log, requireStaff } from '../core/discord.js';
 import { csvCell, trunc, ts, usd } from '../core/format.js';
 import { getAccounts } from './accounts.js';
 import { rollDay, usage } from '../fastmoss/client.js';
-import { fmAccountLabel, growiGmvFor, lookupAccount } from '../fastmoss/gmv.js';
+import { fmAccountLabel, growiGmvFor, lookupAccount, savedResult } from '../fastmoss/gmv.js';
 import { refreshOnboardingSubs } from '../firstGlow.js';
 
 // ---------- Tiers (shared language across the server) ----------
@@ -49,7 +49,7 @@ export async function buildCreatorCard(guild, userId) {
     ? await growiGmvFor(accounts.length ? accounts.map((a) => a.tiktok_handle) : [creator.tiktok_handle].filter(Boolean), member?.user?.username || creator.discord_username).catch(() => null)
     : null;
   const accountLines = accounts.length
-    ? accounts.map((a) => `${a.is_primary ? '⭐' : '🎀'} [@${a.tiktok_handle}](https://www.tiktok.com/@${a.tiktok_handle}) · ${fmAccountLabel(a.gmv_28d_fastmoss != null ? { status: 'found', stats: { gmv28: Number(a.gmv_28d_fastmoss) } } : { status: a.fm_status, suggestion: a.fm_suggestion && a.fm_suggestion !== '-' ? a.fm_suggestion : null })}`).join('\n')
+    ? accounts.map((a) => `${a.is_primary ? '⭐' : '🎀'} [@${a.tiktok_handle}](https://www.tiktok.com/@${a.tiktok_handle}) · ${fmAccountLabel(savedResult(a))}`).join('\n')
     : creator.tiktok_handle ? `⭐ [@${creator.tiktok_handle}](https://www.tiktok.com/@${creator.tiktok_handle})` : 'None on file';
   const dealLines = apps?.length
     ? apps.map((a) => `${STATUS_EMOJI[a.status] || a.status} · ${trunc(a.brand_deals?.title || 'Deleted deal', 40)} · ${ts(a.created_at, 'd')}`).join('\n')
@@ -65,7 +65,7 @@ export async function buildCreatorCard(guild, userId) {
     .setDescription(`<@${userId}>${member ? '' : ' · ⚠️ no longer in the server'}`)
     .addFields(
       { name: 'TikTok accounts', value: accountLines.slice(0, 1024), inline: false },
-      { name: 'FastMoss 28d GMV', value: creator.gmv_30d_fastmoss != null ? `${usd(creator.gmv_30d_fastmoss)}${accounts.length > 1 ? ' (all accounts)' : ''}` : (growiCard ? `Not on FastMoss\nGrowi 30d: ${usd(growiCard.gmv_30d)}` : accounts.some((a) => a.fm_status === 'error') ? 'FastMoss was down, rechecking' : accounts.some((a) => a.fm_status === 'not_tracked') ? 'Not tracked by FastMoss' : 'Not checked yet'), inline: true },
+      { name: 'FastMoss 28d GMV', value: creator.gmv_30d_fastmoss != null ? `${usd(creator.gmv_30d_fastmoss)}${accounts.length > 1 ? ' (all accounts)' : ''}` : (growiCard ? `Not on FastMoss\nGrowi 30d estimate: ${usd(growiCard.gmv_30d)}` : accounts.some((a) => a.fm_status === 'error') ? 'FastMoss is down, rechecking' : accounts.some((a) => a.fm_status === 'not_tracked') ? 'Not tracked by FastMoss' : 'Not checked yet'), inline: true },
       { name: 'Reported at signup', value: creator.gmv_30d_reported != null ? usd(creator.gmv_30d_reported) : '—', inline: true },
       { name: 'Phone', value: creator.contact_type === 'phone' && creator.contact_value ? creator.contact_value : 'Not on file', inline: true },
       { name: 'Verified', value: ts(creator.verified_at), inline: true },

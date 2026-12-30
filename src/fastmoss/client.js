@@ -6,7 +6,7 @@ import { sleep, todayKey } from '../core/format.js';
 export const FM_URL = env.FASTMOSS_MCP_URL || 'https://mcp.fastmoss.com/mcp';
 export const FM_HEADER = env.FASTMOSS_AUTH_HEADER || 'Authorization';
 export const FM_USER_DAILY = Number(env.FASTMOSS_USER_DAILY_LIMIT || 5);
-export const FM_GLOBAL_DAILY = Number(env.FASTMOSS_DAILY_CAP || 50);
+export const FM_GLOBAL_DAILY = Number(env.FASTMOSS_DAILY_CAP || 150);
 export const BEAUTY_CATEGORY_ID = 14; // Beauty & Personal Care
 
 export let fmSession = null;
@@ -82,7 +82,7 @@ export function fmParse(result) {
 // marked transient so callers can record "FastMoss was down" instead of "not found".
 export function fmTransient(err) {
   return err?.status >= 500 || err?.status === 429 || err?.name === 'TimeoutError' || err?.name === 'AbortError'
-    || /fetch failed|ECONNRESET|ETIMEDOUT|socket|network|empty response|Bad Gateway|Unable to connect/i.test(String(err?.message || ''));
+    || /fetch failed|ECONNRESET|ETIMEDOUT|socket|network|empty response|Bad Gateway|Unable to connect|request facade failed|decode response failed/i.test(String(err?.message || ''));
 }
 export async function fmCall(name, args) {
   if (!env.FASTMOSS_API_KEY) throw new Error('FASTMOSS_API_KEY is not set');
