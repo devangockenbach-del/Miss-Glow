@@ -5,6 +5,7 @@ import { commands } from './commands.js';
 import { config, env } from './core/config.js';
 import { client, logError } from './core/discord.js';
 import { HOUR } from './core/format.js';
+import { closeEndedDeals } from './deals.js';
 import { reactToReceipt, runDrops } from './drops.js';
 import { fmConnect } from './fastmoss/client.js';
 import { fmRecheckTick } from './fastmoss/gmv.js';
@@ -37,6 +38,10 @@ client.once(Events.ClientReady, async (c) => {
     setTimeout(() => runDrops(guild), 3 * 60 * 1000);
     setInterval(() => runDrops(guild), 20 * 60 * 1000);
     console.log('[drops] scheduled');
+    const closeDeals = () => closeEndedDeals(guild).catch((e) => logError('deal-close', e));
+    closeDeals();
+    setInterval(closeDeals, 60 * 1000);
+    console.log('[deal] end dates checked every minute');
     startCommunitySync(guild);
     startWeeklyVirals(guild);
     setInterval(() => glowTick(guild), 60 * 1000);

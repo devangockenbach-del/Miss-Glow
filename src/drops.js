@@ -78,7 +78,7 @@ export const DROP_BUILDERS = {
     const { data: deals } = await supabase.from('brand_deals').select('*').eq('status', 'open').not('deadline', 'is', null);
     const now = Date.now();
     for (const d of deals || []) {
-      const end = parseDeadline(d.deadline);
+      const end = d.ends_at ? new Date(d.ends_at) : parseDeadline(d.deadline);
       if (!end || end.getTime() <= now || end.getTime() - now > 48 * 3600 * 1000) continue;
       const { data: done } = await supabase.from('drops').select('id').eq('kind', 'closing').eq('ref', d.id).limit(1);
       if (done?.length) continue;
