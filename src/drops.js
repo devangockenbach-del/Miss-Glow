@@ -1,13 +1,18 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import { EPHEMERAL, config, env } from './core/config.js';
 import { supabase } from './core/db.js';
-import { findChannel, requireStaff } from './core/discord.js';
+import { findChannel, logError, requireStaff } from './core/discord.js';
 import { money, usd } from './core/format.js';
+import { FM_USER_DAILY } from './fastmoss/client.js';
+import { TIP_MEMORY, commandMention, daysApart, pickTip } from './proTips.js';
 
 // ---------- Engagement drops in #yap ----------
 export const DROP_TZ = env.DROP_TIMEZONE || 'America/New_York';
 export const DROP_START_HOUR = Number(env.DROP_START_HOUR || 12); // local time window for posting
 export const DROP_END_HOUR = Number(env.DROP_END_HOUR || 19);
+export const DROP_EVERY_DAYS = 2; // engagement drops: at most every other day, weekdays only
+export const TIP_START_HOUR = 16; // pro tips: every day, 4pm ET or the first quiet moment after
+export const TIP_FORCE_HOUR = 19; // by now it posts even if people are chatting
 export const MIN = 60 * 1000;
 
 export const FINISH_PROMPTS = [
@@ -47,7 +52,7 @@ export function localNow() {
   }).formatToParts(new Date()).map((p) => [p.type, p.value]));
   return { weekday: parts.weekday, hour: Number(parts.hour), date: `${parts.year}-${parts.month}-${parts.day}`, day: Number(parts.day) };
 }
-export const isFirstWeekdayOfMonth = (n) => (n.day === 1 && !['Sat', 'Sun'].includes(n.weekday)) || ((n.day === 2 || n.day === 3) && n.weekday === 'Mon');
+const localDate = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: DROP_TZ }).format(new Date(t));
 
 export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 // Turns free-text deadlines like "Friday, Oct 24" or "10/24" into an end-of-day timestamp (best effort)
@@ -143,6 +148,19 @@ export const DROP_BUILDERS = {
     };
   },
 
+  async protip(guild) {
+    const { data: recent, error } = await supabase.from('drops').select('ref').eq('kind', 'protip').order('posted_at', { ascending: false }).limit(TIP_MEMORY);
+    if (error) throw error;
+    const tip = pickTip(recent.map((r) => r.ref));
+    const registered = await guild.commands.fetch().catch(() => null);
+    const cmd = commandMention(registered && new Map(registered.map((c) => [c.name, c.id])));
+    const embed = new EmbedBuilder().setColor(config.colors.mauve)
+      .setTitle(`💡 Pro tip: ${tip.title}`)
+      .setDescription(tip.body(cmd, { limit: FM_USER_DAILY }).join('\n\n'))
+      .setFooter(dropFooter);
+    return { payload: { embeds: [embed] }, ref: tip.key };
+  },
+
   async receipts(guild) {
     const money = findChannel(guild, 'MONEY_MOVES_CHANNEL_ID', 'money-moves');
     if (!money) return null;
@@ -181,11 +199,12 @@ export async function postDrop(guild, kind, { force = false } = {}) {
   const built = await DROP_BUILDERS[kind](guild, used);
   if (!built) return { ok: false, reason: 'nothing real to post for that one right now' };
   const msg = await channel.send({ ...built.payload, allowedMentions: { parse: [] } });
-  await supabase.from('drops').insert({
+  const { error } = await supabase.from('drops').insert({
     kind, ref: built.ref, channel_id: channel.id, message_id: msg.id,
     answer_text: built.answer || null,
     answer_due_at: built.answer ? new Date(Date.now() + 2 * 3600 * 1000).toISOString() : null,
   });
+  if (error) logError('drops-save', error, { kind });
   console.log(`[drops] posted ${kind}${force ? ' (manual)' : ''}`);
   return { ok: true, url: msg.url };
 }
@@ -201,33 +220,61 @@ export async function postDueAnswers(guild) {
   }
 }
 
+const lastDrop = async (tips) => {
+  const q = supabase.from('drops').select('kind, posted_at');
+  const { data, error } = await (tips ? q.eq('kind', 'protip') : q.neq('kind', 'protip')).order('posted_at', { ascending: false }).limit(1);
+  if (error) throw error; // never guess: a wrong "nothing posted yet" would post again every run
+  return data[0] || null;
+};
+const minutesSinceHuman = async (channel) => {
+  const msgs = await channel.messages.fetch({ limit: 30 }).catch(() => null);
+  const human = msgs?.find((m) => !m.author.bot);
+  return human ? (Date.now() - human.createdTimestamp) / MIN : Infinity;
+};
+
+// One pro tip every day, weekends included
+export async function runProTip(guild) {
+  const now = localNow();
+  if (now.hour < TIP_START_HOUR || now.hour >= 22) return;
+  const last = await lastDrop(true);
+  if (last && localDate(last.posted_at) === now.date) return;
+  if (now.hour < TIP_FORCE_HOUR) {
+    const drop = await lastDrop(false);
+    if (drop && Date.now() - new Date(drop.posted_at) < 120 * MIN) return; // keep it apart from today's engagement drop
+    const channel = findChannel(guild, 'GIRL_TALK_CHANNEL_ID', 'yap', YAP_CHANNEL_ID);
+    if (channel && await minutesSinceHuman(channel) < 15) return;
+  }
+  await postDrop(guild, 'protip');
+}
+
 export let dropsRunning = false;
 export async function runDrops(guild) {
   if (!supabase || dropsRunning) return;
   dropsRunning = true;
   try {
     await postDueAnswers(guild);
+    await runProTip(guild).catch((e) => logError('pro-tip', e));
     const now = localNow();
     if (['Sat', 'Sun'].includes(now.weekday) || now.hour < DROP_START_HOUR || now.hour >= DROP_END_HOUR) return;
 
-    // Max one drop per day
-    const { data: last } = await supabase.from('drops').select('kind, posted_at').order('posted_at', { ascending: false }).limit(1);
-    if (last?.[0] && new Intl.DateTimeFormat('en-CA', { timeZone: DROP_TZ }).format(new Date(last[0].posted_at)) === now.date) return;
+    // At most one engagement drop every other day, and not right after a pro tip
+    const last = await lastDrop(false);
+    if (last && daysApart(localDate(last.posted_at), now.date) < DROP_EVERY_DAYS) return;
+    const tip = await lastDrop(true);
+    if (tip && Date.now() - new Date(tip.posted_at) < 120 * MIN) return;
 
     // Only post if the girls have been chatting in the last 24h, and never mid-conversation
     const channel = findChannel(guild, 'GIRL_TALK_CHANNEL_ID', 'yap', YAP_CHANNEL_ID);
     if (!channel) return;
-    const msgs = await channel.messages.fetch({ limit: 30 }).catch(() => null);
-    const lastHuman = msgs?.find((m) => !m.author.bot);
-    if (!lastHuman || Date.now() - lastHuman.createdTimestamp > 24 * 3600 * 1000) return;
-    if (Date.now() - lastHuman.createdTimestamp < 15 * MIN) return;
+    const quiet = await minutesSinceHuman(channel);
+    if (quiet > 24 * 60 || quiet < 15) return;
 
     // Pick what to post: special days first, then real deal news, then rotate conversation starters
     const order = [];
-    if (isFirstWeekdayOfMonth(now)) order.push('glowreport');
+    if (now.day <= 7) order.push('glowreport'); // first drop of the month, whichever day that lands on
     if (now.weekday === 'Fri') order.push('receipts');
     order.push('closing', 'shoutout');
-    const starters = ['finish', 'confession', 'truefalse'].filter((k) => k !== last?.[0]?.kind)
+    const starters = ['finish', 'confession', 'truefalse'].filter((k) => k !== last?.kind)
       .sort(() => Math.random() - 0.5);
     order.push(...starters);
 

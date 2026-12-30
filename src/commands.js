@@ -156,13 +156,14 @@ export const commands = [
       .addChoices({ name: 'Any', value: 'any' }, { name: 'Tapped Interested', value: 'interested' }, { name: 'Not Interested yet', value: 'not_interested' })),
   new SlashCommandBuilder()
     .setName('drop')
-    .setDescription('Team: post an engagement drop in #yap right now 💬')
+    .setDescription('Team: post an engagement drop or pro tip in #yap right now 💬')
     .setDefaultMemberPermissions(P.ManageMessages)
     .addStringOption((o) => o.setName('type').setDescription('Which drop').setRequired(true)
       .addChoices({ name: '⏰ Deal closing soon', value: 'closing' }, { name: '👑 Approved shoutout', value: 'shoutout' },
         { name: '💭 Finish the sentence', value: 'finish' }, { name: '🚨 Violation confession', value: 'confession' },
         { name: '🤔 True or false', value: 'truefalse' }, { name: '🧾 Receipts Friday', value: 'receipts' },
-        { name: '✨ Monthly glow report', value: 'glowreport' })),
+        { name: '✨ Monthly glow report', value: 'glowreport' },
+        { name: '💡 Pro tip', value: 'protip' })),
   new SlashCommandBuilder()
     .setName('invite')
     .setDescription('Your personal Skinfluence invite link + stats 💌')

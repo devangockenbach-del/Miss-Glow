@@ -28,6 +28,7 @@ Package versions are pinned in `package.json` and `bun.lock`, so every deploy in
 | `src/tickets.js` | Ticket panels and tickets |
 | `src/embeds.js` | /embed and /embed-edit |
 | `src/firstGlow.js` | The First Glow onboarding session |
+| `src/proTips.js` | The daily pro tips in #yap. Add or edit tips here |
 | `src/nudges.js`, `src/drops.js`, `src/virals.js`, `src/referrals.js`, `src/joins.js`, `src/purge.js` | One feature each |
 | `src/sync.js` | Discord member + Growi roster/campaign sync |
 | `src/campaignRoles.js` | /campaign role |
