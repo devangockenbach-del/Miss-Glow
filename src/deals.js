@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, PermissionFlagsBits as P, TextInputStyle } from 'discord.js';
-import { brandStats } from './brandStats.js';
+import { brandName, brandStats } from './brandStats.js';
 import { EPHEMERAL, OOPS, config, env } from './core/config.js';
 import { allRows, supabase } from './core/db.js';
 import { isStaffMember, log, postError, requireStaff } from './core/discord.js';
@@ -137,7 +137,7 @@ export async function dealApplyButton(interaction, dealId) {
     .insert({ deal_id: dealId, discord_id: interaction.user.id, phone: creator.contact_value || null })
     .select('id').single();
   if (error?.code === '23505') {
-    return interaction.editReply({ content: "You've already applied to this one. If you're selected, you'll hear from me in your DMs 💌" });
+    return interaction.editReply({ content: "You've already applied to this one. You'll hear from me in your DMs either way 💌" });
   }
   if (error) throw error;
   const phone = { value: creator.contact_value || 'Not on file' };
@@ -151,7 +151,7 @@ export async function dealApplyButton(interaction, dealId) {
       '',
       '**What happens next:**',
       '🎀 Our team reviews every application by hand',
-      "💌 If you're selected, you'll hear from me right here in your DMs",
+      "💌 You'll hear from me right here in your DMs either way",
       deal.deadline ? `⏰ Applications close: ${deal.deadline}` : null,
       '',
       'In the meantime, keep posting. Big goals look good on you ✨',
@@ -262,6 +262,24 @@ export function acceptancePayload(deal, member, creator, { floater = false } = {
   return { embeds: [embed], components: buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [] };
 }
 
+export function passPayload(deal, member, creator) {
+  const name = creator?.full_name?.trim().split(/\s+/)[0] || member.displayName;
+  const embed = new EmbedBuilder()
+    .setColor(config.colors.mauve)
+    .setTitle('An update on your application 💌')
+    .setDescription([
+      `Hi ${name}, thank you for applying to the **${brandName(deal.title)}** campaign. We weren't able to offer you a spot on this one.`,
+      '',
+      'Spots are limited and every campaign needs a different mix of creators, so this decision only applies to this campaign.',
+      '',
+      "You're welcome to apply to any other deal that catches your eye, and new ones go up regularly. We'd love to see your name again 💖",
+    ].join('\n'))
+    .setFooter({ text: 'Skinfluence • Big goals look good on you.' });
+  const button = new ButtonBuilder().setLabel('See open deals').setEmoji('✨').setStyle(ButtonStyle.Link)
+    .setURL(`https://discord.com/channels/${config.guildId}/${deal.post_channel_id}`);
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(button)] };
+}
+
 export const DECISION_STYLE = {
   approved: { color: 0x57f287, label: '👑 Approved' },
   waitlisted: { color: 0xf8e7ea, label: '⏳ Waitlisted' },
@@ -345,7 +363,13 @@ export async function handleDecision(interaction, action, appId) {
     notes.push(dm ? '💌 Waitlist DM sent' : '⚠️ Her DMs are closed');
   }
 
-  if (status === 'passed') notes.push('🤐 No DM sent (passes are silent)');
+  if (status === 'passed') {
+    if (!member) notes.push("⚠️ She's no longer in the server, so no DM was sent");
+    else {
+      const dm = await member.send(passPayload(deal, member, creator)).then(() => true).catch(() => false);
+      notes.push(dm ? '💌 Pass DM sent' : '⚠️ Her DMs are closed, so she was not notified');
+    }
+  }
 
   await supabase.from('deal_applications').update({
     status, decided_by: interaction.user.id, decided_at: new Date().toISOString(), ...(dealRoomId ? { deal_room_channel_id: dealRoomId } : {}),
