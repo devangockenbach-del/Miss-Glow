@@ -6,6 +6,7 @@ import { usd } from '../core/format.js';
 import { parseHandle, parseHandles } from './validation.js';
 import { rollDay, usage } from '../fastmoss/client.js';
 import { lookupAccount } from '../fastmoss/gmv.js';
+import { checkPriority, markPriorityPending } from '../priority.js';
 import { markReferralVerified } from '../referrals.js';
 import { verifyButtonRow } from '../verify.js';
 
@@ -106,7 +107,11 @@ export async function cmdAccountsLink(interaction) {
   }
   if (created || !current.length) await setPrimary(user.id, handles[0]);
   if (env.FASTMOSS_API_KEY) {
-    (async () => { for (const h of handles.slice(0, 5)) await lookupAccount(user.id, h, () => { rollDay(); usage.global += 1; }, { suggest: true }); })()
+    (async () => {
+      if (!existing?.verified_at) await markPriorityPending(user.id);
+      for (const h of handles.slice(0, 5)) await lookupAccount(user.id, h, () => { rollDay(); usage.global += 1; }, { suggest: true });
+      await checkPriority(interaction.guild, user.id);
+    })()
       .catch((e) => console.error('[accounts] fastmoss lookup failed', e.message));
   }
 

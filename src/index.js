@@ -12,6 +12,7 @@ import { fmRecheckTick } from './fastmoss/gmv.js';
 import { glowTick, glowTicketAutoReply } from './firstGlow.js';
 import { announceJoin } from './joins.js';
 import { runNudges } from './nudges.js';
+import { checkPendingPriority, checkPriorityChannel } from './priority.js';
 import { cacheInvites, inviteUses, markReferralLeft, trackReferral } from './referrals.js';
 import { handleInteraction } from './router.js';
 import { memberJoined, memberLeft, startCommunitySync } from './sync.js';
@@ -42,6 +43,7 @@ client.once(Events.ClientReady, async (c) => {
     closeDeals();
     setInterval(closeDeals, 60 * 1000);
     console.log('[deal] end dates checked every minute');
+    checkPriorityChannel(guild).catch((e) => logError('priority-channel', e));
     startCommunitySync(guild);
     startWeeklyVirals(guild);
     setInterval(() => glowTick(guild), 60 * 1000);
@@ -52,7 +54,8 @@ client.once(Events.ClientReady, async (c) => {
     console.warn('[fastmoss] FASTMOSS_API_KEY not set. Data commands will fail until it is added.');
   } else {
     await fmConnect();
-    const recheck = () => fmRecheckTick().then(() => guild && refreshStaleCards(guild)).catch((e) => logError('fastmoss-recheck', e));
+    const recheck = () => fmRecheckTick().then(() => guild && checkPendingPriority(guild)).catch((e) => logError('priority-alert', e))
+      .then(() => guild && refreshStaleCards(guild)).catch((e) => logError('fastmoss-recheck', e));
     setTimeout(recheck, 90 * 1000);
     setInterval(recheck, 5 * 60 * 1000);
     console.log('[fastmoss] recheck scheduled every 5 min');

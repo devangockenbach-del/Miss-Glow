@@ -8,6 +8,7 @@ import { QUESTIONS } from './creators/validation.js';
 import { rollDay, usage } from './fastmoss/client.js';
 import { fmSummaryField, lookupAccount } from './fastmoss/gmv.js';
 import { glowCard, glowEvent, glowLine, glowNextStart } from './firstGlow.js';
+import { checkPriority, markPriorityPending } from './priority.js';
 import { markReferralVerified } from './referrals.js';
 
 // ---------- Helpers ----------
@@ -184,11 +185,13 @@ export async function completeOnboarding(guild, member, answers) {
       { name: 'Phone', value: answers.phone || 'Not given', inline: true },
     ];
     if (env.FASTMOSS_API_KEY) {
+      await markPriorityPending(member.id);
       const per = [];
       for (const h of answers.handles.slice(0, 5)) {
         per.push(await lookupAccount(member.id, h, () => { rollDay(); usage.global += 1; }, { suggest: true }));
       }
       fields.push({ name: '💸 FastMoss GMV (28d)', value: await fmSummaryField(per, member.user.username), inline: true });
+      checkPriority(guild, member.id);
     }
     await log(guild, {
       embeds: [
