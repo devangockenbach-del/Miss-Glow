@@ -24,6 +24,7 @@ Package versions are pinned in `package.json` and `bun.lock`, so every deploy in
 | `src/creators/` | TikTok accounts (/accounts), validation, creator card and /export |
 | `src/fastmoss/` | FastMoss client, GMV lookups and recheck, /gmv-stats /topvideos /topbrands |
 | `src/deals.js` | Brand deals: post, apply, Approve / Floater / Pass, close (by hand or at the end date), /app-stats |
+| `src/priority.js` | Tags the community head in #priority-creators when a creator verifies with $30K+ GMV |
 | `src/brandStats.js` | Groups applications by brand for /app-stats |
 | `src/tickets.js` | Ticket panels and tickets |
 | `src/embeds.js` | /embed and /embed-edit |
@@ -56,7 +57,7 @@ bun --env-file=.env src/index.js
 | GROWI_API_KEY | Growi roster and campaign sync |
 | FASTMOSS_API_KEY | FastMoss GMV lookups |
 
-Optional: FASTMOSS_DAILY_CAP (default 150), FASTMOSS_USER_DAILY_LIMIT, FASTMOSS_RECHECK_DAILY, VIRALS_CHANNEL_ID, VIRALS_HOUR, DROP_START_HOUR, DROP_END_HOUR, DROP_TIMEZONE.
+Optional: FASTMOSS_DAILY_CAP (default 150), FASTMOSS_USER_DAILY_LIMIT, FASTMOSS_RECHECK_DAILY, PRIORITY_CHANNEL_ID, COMMUNITY_HEAD_ID, VIRALS_CHANNEL_ID, VIRALS_HOUR, DROP_START_HOUR, DROP_END_HOUR, DROP_TIMEZONE.
 
 ## History
 
