@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, ModalBuilder, PermissionFlagsBits as P, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, LabelBuilder, ModalBuilder, PermissionFlagsBits as P, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { EPHEMERAL, config, env } from './core/config.js';
 import { supabase } from './core/db.js';
 import { channelUrl, client, isStaffMember, log, logError, requireStaff } from './core/discord.js';
@@ -15,6 +15,7 @@ import { markReferralVerified } from './referrals.js';
 export const isVerifyChannel = (channel) => String(channel?.topic || '').startsWith('verify:');
 
 // ---------- Messages ----------
+const PHONE_LINE = '📱 Your phone number for 1:1 brand matchmaking, so our team can reach you personally when a deal fits (optional, no mass texts)';
 export function buildStartHereMessage() {
   const embed = new EmbedBuilder()
     .setColor(config.colors.mocha)
@@ -26,7 +27,7 @@ export function buildStartHereMessage() {
       '',
       'Tap **Verify me** and answer three quick questions:',
       '🎀 Your first name + TikTok Shop handle (got a few accounts? add them all)',
-      '📱 Your phone number, if you want us to reach out about brand deals (optional)',
+      PHONE_LINE,
       '',
       'Takes about a minute.',
     ].join('\n'))
@@ -72,19 +73,23 @@ export async function getCreatorRow(discordId) {
 export const isVerifiedCreator = async (discordId) => Boolean((await getCreatorRow(discordId))?.verified_at);
 
 export function verifyModal(prefill = {}) {
-  const input = (id, label, placeholder, max, required = true) => {
-    const t = new TextInputBuilder().setCustomId(id).setLabel(label).setPlaceholder(placeholder)
+  const input = (id, label, placeholder, max, { required = true, description } = {}) => {
+    const t = new TextInputBuilder().setCustomId(id).setPlaceholder(placeholder)
       .setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(max);
     if (prefill[id]) t.setValue(String(prefill[id]).slice(0, max));
-    return new ActionRowBuilder().addComponents(t);
+    const row = new LabelBuilder().setLabel(label).setTextInputComponent(t);
+    return description ? row.setDescription(description) : row;
   };
   return new ModalBuilder()
     .setCustomId('verify:modal')
     .setTitle("Let's get you verified")
-    .addComponents(
+    .addLabelComponents(
       input('name', 'Your first name', 'Jess', 40),
       input('handles', 'TikTok handle(s), main first, comma between', '@glowwithjess, @jessbackup', 400),
-      input('phone', 'Phone number (optional)', '(305) 555-0123', 25, false),
+      input('phone', 'Phone for 1:1 brand matchmaking (optional)', '(305) 555-0123', 25, {
+        required: false,
+        description: 'So our team can reach you personally when a brand deal fits you. No mass texts, ever.',
+      }),
     );
 }
 export const verifyButtonRow = (label = 'Verify me') => new ActionRowBuilder().addComponents(
@@ -273,7 +278,7 @@ export async function verifyUpkeep(guild) {
   if (noRole) console.log(`[verify] ${noRole} member(s) have a creator profile but no Verified role`);
 }
 
-// Refresh the #start-here panel copy if it still describes the old private-channel flow
+// Refresh the #start-here panel copy if its text is out of date
 export async function refreshStartHerePanel(guild) {
   const ch = await guild.channels.fetch(config.startHereChannelId).catch(() => null);
   if (!ch) return;
@@ -282,9 +287,9 @@ export async function refreshStartHerePanel(guild) {
     if (m.author.id !== client.user.id) continue;
     const hasVerify = m.components?.some((row) => row.components?.some((c) => c.customId === 'verify:start'));
     if (!hasVerify) continue;
-    if (String(m.embeds?.[0]?.description || '').includes('private channel')) {
+    if (!String(m.embeds?.[0]?.description || '').includes(PHONE_LINE)) {
       await m.edit(buildStartHereMessage()).catch((e) => logError('start-here', e));
-      console.log('[verify] #start-here panel updated to the pop-up flow');
+      console.log('[verify] #start-here panel updated to the current copy');
     }
   }
 }
